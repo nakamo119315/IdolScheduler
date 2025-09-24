@@ -3,7 +3,6 @@ import { useState } from "react";
 import { Calendar, momentLocalizer } from "react-big-calendar";
 import moment from "moment";
 import "react-big-calendar/lib/css/react-big-calendar.css";
-import "../index.css"; // 先ほどのCSSを読み込んでいることを確認（プロジェクト構成でパス調整）
 
 const localizer = momentLocalizer(moment);
 
@@ -27,66 +26,87 @@ export default function ScheduleCalendar() {
   const [events, setEvents] = useState<BaseEvent[]>([]);
   const [selectedType, setSelectedType] = useState<BaseEvent["type"] | "">("");
   const [formData, setFormData] = useState<Record<string, string>>({});
-
-  // カレンダーを制御
   const [date, setDate] = useState<Date>(new Date());
   const [view, setView] = useState<string>("month");
 
-  const resetForm = () => setFormData({});
+  // 今日の日付・日時（日本時間）
+  const today = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const defaultDate = today.toISOString().slice(0, 10);
+  const defaultDateTime = today.toISOString().slice(0, 14) + "00";
 
+  /** 種別ごとのフォーム初期化 */
+  const resetForm = (type: BaseEvent["type"] | "") => {
+    if (type === "TicketLottery") {
+      setFormData({
+        announcementDate: defaultDateTime,
+        durationHours: "1",
+        performanceName: "",
+        media: "",
+      });
+    } else if (type === "PaymentDeadline") {
+      setFormData({
+        paymentDate: defaultDate,
+        performanceOrEvent: "",
+        paymentMethod: "",
+      });
+    } else if (type === "Release") {
+      setFormData({
+        releaseDate: defaultDate,
+        title: "",
+        category: "",
+      });
+    } else if (type === "LiveEvent") {
+      setFormData({
+        startDateTime: defaultDateTime,
+        durationHours: "2",
+        eventName: "",
+        location: "",
+      });
+    } else {
+      setFormData({});
+    }
+  };
+
+  /** イベント追加 */
   const handleAddEvent = () => {
     if (!selectedType) return;
-
     const id = `${Date.now()}`;
     let newEvent: BaseEvent | null = null;
 
     try {
       switch (selectedType) {
         case "TicketLottery": {
-          const start = formData.announcementDate ? new Date(formData.announcementDate) : new Date();
+          const start = new Date(formData.announcementDate);
           const hours = parseInt(formData.durationHours || "0", 10) || 0;
           const end = new Date(start.getTime() + hours * 60 * 60 * 1000);
           const title = `${formData.performanceName || "当落"}（${formData.media || ""}）`.trim();
-
           newEvent = { id, type: "TicketLottery", allDay: false, start, end, title };
           break;
         }
-
         case "PaymentDeadline": {
-          if (!formData.paymentDate) return alert("支払期限日を入力してください");
           const d = new Date(formData.paymentDate);
           const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
           const end = start;
           const title = `${formData.performanceOrEvent || "支払期限"}（${formData.paymentMethod || ""}）`.trim();
-
           newEvent = { id, type: "PaymentDeadline", allDay: true, start, end, title };
           break;
         }
-
         case "Release": {
-          if (!formData.releaseDate) return alert("発売日を入力してください");
           const d = new Date(formData.releaseDate);
           const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
           const end = start;
           const title = `${formData.title || "リリース"}（${formData.category || ""}）`.trim();
-
           newEvent = { id, type: "Release", allDay: true, start, end, title };
           break;
         }
-
         case "LiveEvent": {
-          if (!formData.startDateTime) return alert("開始日時を入力してください");
           const start = new Date(formData.startDateTime);
           const hours = parseInt(formData.durationHours || "0", 10) || 0;
           const end = new Date(start.getTime() + hours * 60 * 60 * 1000);
           const title = `${formData.eventName || "イベント"}＠${formData.location || ""}`.trim();
-
           newEvent = { id, type: "LiveEvent", allDay: false, start, end, title };
           break;
         }
-
-        default:
-          return;
       }
     } catch (e) {
       console.error("日付変換エラー", e);
@@ -95,11 +115,8 @@ export default function ScheduleCalendar() {
 
     if (newEvent) {
       setEvents((prev) => [...prev, newEvent]);
-      // 追加したイベントの月にカレンダーを移動させる（ユーザ利便）
       setDate(newEvent.start);
-      // 新しいイベントが月表示で見やすければ month に切るなど可能:
-      // setView("month");
-      resetForm();
+      resetForm(selectedType);
     }
   };
 
@@ -108,16 +125,18 @@ export default function ScheduleCalendar() {
       <h1 className="text-2xl font-bold mb-4">アイドルスケジュール</h1>
 
       {/* 種別選択 */}
-      <div className="flex gap-2 mb-2">
+      <div className="flex gap-2 mb-4">
+        <label className="font-semibold">種別選択</label>
         <select
           className="border rounded p-1"
           value={selectedType}
           onChange={(e) => {
-            setSelectedType(e.target.value as BaseEvent["type"]);
-            resetForm();
+            const type = e.target.value as BaseEvent["type"];
+            setSelectedType(type);
+            resetForm(type);
           }}
         >
-          <option value="">種別を選択</option>
+          <option value="">選択してください</option>
           <option value="TicketLottery">チケット当落予定</option>
           <option value="PaymentDeadline">支払期限</option>
           <option value="Release">リリース日</option>
@@ -125,117 +144,145 @@ export default function ScheduleCalendar() {
         </select>
       </div>
 
-      {/* フォーム */}
+      {/* TicketLottery フォーム */}
       {selectedType === "TicketLottery" && (
         <div className="flex flex-col gap-2 mb-4">
+          <label className="font-semibold">公演名</label>
           <input
-            placeholder="公演名"
-            className="border rounded p-1"
+            placeholder="例：乃木坂46 〇〇ツアー"
+            className="border rounded p-2"
             value={formData.performanceName || ""}
             onChange={(e) => setFormData({ ...formData, performanceName: e.target.value })}
           />
+
+          <label className="font-semibold">当落発表日時</label>
           <input
             type="datetime-local"
-            className="border rounded p-1"
-            value={formData.announcementDate || ""}
+            className="border rounded p-2"
+            value={formData.announcementDate || defaultDateTime}
             onChange={(e) => setFormData({ ...formData, announcementDate: e.target.value })}
           />
+
+          <label className="font-semibold">応募媒体</label>
           <input
-            placeholder="応募媒体"
-            className="border rounded p-1"
+            placeholder="例：楽天、チケットぴあ"
+            className="border rounded p-2"
             value={formData.media || ""}
             onChange={(e) => setFormData({ ...formData, media: e.target.value })}
           />
+
+          <label className="font-semibold">発表期間（時間）</label>
           <input
             type="number"
-            placeholder="発表期間（時間）"
-            className="border rounded p-1"
+            placeholder="例：24"
+            className="border rounded p-2"
             value={formData.durationHours || ""}
             onChange={(e) => setFormData({ ...formData, durationHours: e.target.value })}
           />
         </div>
       )}
 
+      {/* PaymentDeadline フォーム */}
       {selectedType === "PaymentDeadline" && (
         <div className="flex flex-col gap-2 mb-4">
+          <label className="font-semibold">公演名/イベント名</label>
           <input
-            placeholder="公演名/イベント名"
-            className="border rounded p-1"
+            placeholder="例：〇〇ライブ"
+            className="border rounded p-2"
             value={formData.performanceOrEvent || ""}
             onChange={(e) => setFormData({ ...formData, performanceOrEvent: e.target.value })}
           />
+
+          <label className="font-semibold">支払期限日</label>
           <input
             type="date"
-            className="border rounded p-1"
-            value={formData.paymentDate || ""}
+            className="border rounded p-2"
+            value={formData.paymentDate || defaultDate}
             onChange={(e) => setFormData({ ...formData, paymentDate: e.target.value })}
           />
+
+          <label className="font-semibold">支払方法</label>
           <input
-            placeholder="支払方法"
-            className="border rounded p-1"
+            placeholder="例：クレジットカード、銀行振込"
+            className="border rounded p-2"
             value={formData.paymentMethod || ""}
             onChange={(e) => setFormData({ ...formData, paymentMethod: e.target.value })}
           />
         </div>
       )}
 
+      {/* Release フォーム */}
       {selectedType === "Release" && (
         <div className="flex flex-col gap-2 mb-4">
+          <label className="font-semibold">タイトル</label>
           <input
-            placeholder="タイトル"
-            className="border rounded p-1"
+            placeholder="例：ニューシングル"
+            className="border rounded p-2"
             value={formData.title || ""}
             onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           />
+
+          <label className="font-semibold">種別</label>
           <select
-            className="border rounded p-1"
+            className="border rounded p-2"
             value={formData.category || ""}
             onChange={(e) => setFormData({ ...formData, category: e.target.value })}
           >
-            <option value="">種別を選択</option>
+            <option value="">選択してください</option>
             <option value="CD">CD</option>
             <option value="Blu-ray">Blu-ray</option>
             <option value="PhotoBook">写真集</option>
           </select>
+
+          <label className="font-semibold">発売日</label>
           <input
             type="date"
-            className="border rounded p-1"
-            value={formData.releaseDate || ""}
+            className="border rounded p-2"
+            value={formData.releaseDate || defaultDate}
             onChange={(e) => setFormData({ ...formData, releaseDate: e.target.value })}
           />
         </div>
       )}
 
+      {/* LiveEvent フォーム */}
       {selectedType === "LiveEvent" && (
         <div className="flex flex-col gap-2 mb-4">
+          <label className="font-semibold">イベント名</label>
           <input
-            placeholder="イベント名"
-            className="border rounded p-1"
+            placeholder="例：〇〇ライブ"
+            className="border rounded p-2"
             value={formData.eventName || ""}
             onChange={(e) => setFormData({ ...formData, eventName: e.target.value })}
           />
+
+          <label className="font-semibold">場所</label>
           <input
-            placeholder="場所"
-            className="border rounded p-1"
+            placeholder="例：東京ドーム"
+            className="border rounded p-2"
             value={formData.location || ""}
             onChange={(e) => setFormData({ ...formData, location: e.target.value })}
           />
+
+          <label className="font-semibold">開始日時</label>
           <input
             type="datetime-local"
-            className="border rounded p-1"
-            value={formData.startDateTime || ""}
+            className="border rounded p-2"
+            value={formData.startDateTime || defaultDateTime}
             onChange={(e) => setFormData({ ...formData, startDateTime: e.target.value })}
           />
+
+          <label className="font-semibold">イベント期間（時間）</label>
           <input
             type="number"
-            placeholder="イベント期間（時間）"
-            className="border rounded p-1"
+            placeholder="例：2"
+            className="border rounded p-2"
             value={formData.durationHours || ""}
             onChange={(e) => setFormData({ ...formData, durationHours: e.target.value })}
           />
         </div>
       )}
 
+      {/* 追加ボタン */}
       <button
         className="bg-blue-500 text-white px-3 py-1 rounded mb-4"
         onClick={handleAddEvent}
@@ -244,32 +291,26 @@ export default function ScheduleCalendar() {
         追加
       </button>
 
-      {/* 制御（コントロール）カレンダー */}
+      {/* カレンダー */}
       <Calendar<BaseEvent>
         localizer={localizer}
         events={events}
         startAccessor="start"
         endAccessor="end"
-        date={date}               /* ← ここを制御 */
-        view={view as any}        /* ← ここを制御 */
-        onNavigate={(newDate: Date | string) => {
-          // newDate は Date 型で来るはず。型安全のためキャスト。
-          setDate(new Date(newDate as string));
-        }}
+        date={date}
+        view={view as any}
+        onNavigate={(newDate: Date | string) => setDate(new Date(newDate))}
         onView={(newView: string) => setView(newView)}
         views={["month", "week", "day", "agenda"]}
         style={{ height: 600 }}
-        eventPropGetter={(event) => {
-          const bgColor = eventColors[event.type] || "#d1d5db";
-          return {
-            style: {
-              backgroundColor: bgColor,
-              color: "white",
-              borderRadius: 4,
-              padding: "2px 4px",
-            },
-          };
-        }}
+        eventPropGetter={(event) => ({
+          style: {
+            backgroundColor: eventColors[event.type],
+            color: "white",
+            borderRadius: 4,
+            padding: "2px 4px",
+          },
+        })}
       />
     </div>
   );
