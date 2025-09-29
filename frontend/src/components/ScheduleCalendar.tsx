@@ -1,14 +1,47 @@
 // src/components/ScheduleCalendar.tsx
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Calendar, momentLocalizer } from "react-big-calendar";
 import moment from "moment";
 import "react-big-calendar/lib/css/react-big-calendar.css";
 
 const localizer = momentLocalizer(moment);
 
+// バックエンド DTO に対応した型
+type TicketLotteryDto = {
+  performanceName: string;
+  announcementDate: string;
+  durationHours: string;
+  media: string;
+};
+
+type PaymentDeadlineDto = {
+  performanceOrEvent: string;
+  paymentDate: string;
+  paymentMethod: string;
+};
+
+type ReleaseDto = {
+  title: string;
+  category: string;
+  releaseDate: string;
+};
+
+type LiveEventDto = {
+  eventName: string;
+  location: string;
+  startDateTime: string;
+  durationHours: string;
+};
+
+type CreateEventDto =
+  | ({ type: "TicketLottery" } & TicketLotteryDto)
+  | ({ type: "PaymentDeadline" } & PaymentDeadlineDto)
+  | ({ type: "Release" } & ReleaseDto)
+  | ({ type: "LiveEvent" } & LiveEventDto);
+
 type BaseEvent = {
   id: string;
-  type: "TicketLottery" | "PaymentDeadline" | "Release" | "LiveEvent";
+  type: CreateEventDto["type"];
   allDay: boolean;
   start: Date;
   end: Date;
@@ -25,16 +58,14 @@ const eventColors: Record<BaseEvent["type"], string> = {
 export default function ScheduleCalendar() {
   const [events, setEvents] = useState<BaseEvent[]>([]);
   const [selectedType, setSelectedType] = useState<BaseEvent["type"] | "">("");
-  const [formData, setFormData] = useState<Record<string, string>>({});
+  const [formData, setFormData] = useState<any>({});
   const [date, setDate] = useState<Date>(new Date());
   const [view, setView] = useState<string>("month");
 
-  // 今日の日付・日時（日本時間）
   const today = new Date(Date.now() + 9 * 60 * 60 * 1000);
   const defaultDate = today.toISOString().slice(0, 10);
-  const defaultDateTime = today.toISOString().slice(0, 14) + "00";
+  const defaultDateTime = today.toISOString().slice(0, 16);
 
-  /** 種別ごとのフォーム初期化 */
   const resetForm = (type: BaseEvent["type"] | "") => {
     if (type === "TicketLottery") {
       setFormData({
@@ -66,12 +97,91 @@ export default function ScheduleCalendar() {
       setFormData({});
     }
   };
+  // ✅ 追加するのはこれだけ（初期ロード）
+  useEffect(() => {
+    const fetchEvents = async () => {
+      try {
+        const res = await fetch("http://localhost:5153/api/events");
+        if (!res.ok) {
+          console.error("イベント取得失敗", await res.text());
+          return;
+        }
+        const data: (CreateEventDto & { id: string })[] = await res.json();
 
-  /** イベント追加 */
-  const handleAddEvent = () => {
+        console.log(data);
+        const mapped = data.map((e) => {
+          switch (e.type) {
+            case "TicketLottery": {
+              const start = new Date(e.start);
+              const duration = e.ticketLotteryInfo?.durationHours ?? 0;
+              const end = new Date(start.getTime() + duration * 3600 * 1000);
+              return {
+                id: e.id,
+                type: e.type,
+                start,
+                end,
+                allDay: false,
+                title: `${e.title}（${e.ticketLotteryInfo?.media ?? ""}）`,
+              };
+            }
+            case "PaymentDeadline": {
+              const start = new Date(e.start);
+              const end = new Date(e.end);
+              return {
+                id: e.id,
+                type: e.type,
+                start,
+                end,
+                allDay: true,
+                title: `${e.title}（${e.paymentDeadlineInfo?.paymentMethod ?? ""}）`,
+              };
+            }
+            case "Release": {
+              const start = new Date(e.start);
+              const end = new Date(e.end);
+              return {
+                id: e.id,
+                type: e.type,
+                start,
+                end,
+                allDay: true,
+                title: `${e.title}（${e.releaseInfo?.category ?? ""}）`,
+              };
+            }
+            case "LiveEvent": {
+              const start = new Date(e.start);
+              const duration = e.liveEventInfo?.durationHours ?? 0;
+              const end = new Date(start.getTime() + duration * 3600 * 1000);
+              return {
+                id: e.id,
+                type: e.type,
+                start,
+                end,
+                allDay: false,
+                title: `${e.title}${e.location ? `＠${e.location.name}` : ""}`,
+              };
+            }
+          }
+        });
+        console.log(mapped);
+        setEvents(mapped);
+      } catch (err) {
+        console.error("ネットワークエラー", err);
+      }
+    };
+
+    fetchEvents();
+  }, []);
+
+    /** イベント追加 */
+  const handleAddEvent = async () => {
     if (!selectedType) return;
+
     const id = `${Date.now()}`;
     let newEvent: BaseEvent | null = null;
+    let body: any = null;
+    let apiUrl: string | null = null;
+    apiUrl = "http://localhost:5153";
 
     try {
       switch (selectedType) {
@@ -81,22 +191,48 @@ export default function ScheduleCalendar() {
           const end = new Date(start.getTime() + hours * 60 * 60 * 1000);
           const title = `${formData.performanceName || "当落"}（${formData.media || ""}）`.trim();
           newEvent = { id, type: "TicketLottery", allDay: false, start, end, title };
+
+          body = {
+            title,
+            start: start.toISOString(),
+            end: end.toISOString(),
+            location: null, // 任意
+            media: formData.media || "",
+            durationHours: hours,
+          };
+          apiUrl += "/api/events/ticket-lottery";
           break;
         }
         case "PaymentDeadline": {
-          const d = new Date(formData.paymentDate);
-          const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+          const start = new Date(formData.paymentDate);
           const end = start;
           const title = `${formData.performanceOrEvent || "支払期限"}（${formData.paymentMethod || ""}）`.trim();
           newEvent = { id, type: "PaymentDeadline", allDay: true, start, end, title };
+
+          body = {
+            title,
+            start: start.toISOString(),
+            end: end.toISOString(),
+            location: null,
+            paymentMethod: formData.paymentMethod || "",
+          };
+          apiUrl += "/api/events/payment-deadline";
           break;
         }
         case "Release": {
-          const d = new Date(formData.releaseDate);
-          const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+          const start = new Date(formData.releaseDate);
           const end = start;
           const title = `${formData.title || "リリース"}（${formData.category || ""}）`.trim();
           newEvent = { id, type: "Release", allDay: true, start, end, title };
+
+          body = {
+            title,
+            start: start.toISOString(),
+            end: end.toISOString(),
+            location: null,
+            category: formData.category || "",
+          };
+          apiUrl += "/api/events/release";
           break;
         }
         case "LiveEvent": {
@@ -105,6 +241,17 @@ export default function ScheduleCalendar() {
           const end = new Date(start.getTime() + hours * 60 * 60 * 1000);
           const title = `${formData.eventName || "イベント"}＠${formData.location || ""}`.trim();
           newEvent = { id, type: "LiveEvent", allDay: false, start, end, title };
+
+          body = {
+            title,
+            start: start.toISOString(),
+            end: end.toISOString(),
+            location: formData.location
+              ? { name: formData.location, latitude: 0, longitude: 0, address: "" }
+              : null,
+            durationHours: hours,
+          };
+          apiUrl += "/api/events/live-event";
           break;
         }
       }
@@ -113,10 +260,25 @@ export default function ScheduleCalendar() {
       return;
     }
 
-    if (newEvent) {
+    if (newEvent && body && apiUrl) {
+      // カレンダーに表示
       setEvents((prev) => [...prev, newEvent]);
       setDate(newEvent.start);
       resetForm(selectedType);
+
+      // バックエンド送信
+      try {
+        const res = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          console.error("イベント作成エラー", await res.text());
+        }
+      } catch (e) {
+        console.error("ネットワークエラー", e);
+      }
     }
   };
 
@@ -143,7 +305,6 @@ export default function ScheduleCalendar() {
           <option value="LiveEvent">イベント</option>
         </select>
       </div>
-
       {/* TicketLottery フォーム */}
       {selectedType === "TicketLottery" && (
         <div className="flex flex-col gap-2 mb-4">
@@ -291,7 +452,6 @@ export default function ScheduleCalendar() {
         追加
       </button>
 
-      {/* カレンダー */}
       <Calendar<BaseEvent>
         localizer={localizer}
         events={events}
